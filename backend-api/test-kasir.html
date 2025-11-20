@@ -1,0 +1,31 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <title>Dashboard Kasir (Test)</title>
+</head>
+<body>
+    <h1>Menunggu Pesanan...</h1>
+    <ul id="daftar-pesanan"></ul>
+
+    <script src="https://cdn.socket.io/4.5.4/socket.io.min.js"></script>
+    <script>
+        const socket = io('http://localhost:5000');
+
+        socket.on('connect', () => {
+            console.log("Terhubung ke server!");
+        });
+
+        // DENGARKAN EVENT 'new_order'
+        socket.on('new_order', (data) => {
+            console.log("Dapat data:", data);
+            const list = document.getElementById('daftar-pesanan');
+            const item = document.createElement('li');
+            item.innerHTML = `<b>PESANAN BARU MASUK!</b><br>ID: ${data.order_id} - Total: Rp ${data.total}`;
+            item.style.color = "red";
+            list.prepend(item);
+            
+            alert("TING! Ada pesanan baru!");
+        });
+    </script>
+</body>
+</html>
