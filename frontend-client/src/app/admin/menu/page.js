@@ -37,8 +37,24 @@ export default function AdminMenuPage() {
             router.push("/login");
             return;
         }
-        fetchMenus();
-    }, [router, fetchMenus]);
+
+        let active = true;
+        api
+            .get("/api/menu")
+            .then((res) => {
+                if (active) setMenus(res.data);
+            })
+            .catch((err) => {
+                console.error(err);
+            })
+            .finally(() => {
+                if (active) setLoading(false);
+            });
+
+        return () => {
+            active = false;
+        };
+    }, [router]);
 
     const handleChange = (e) => {
         setFormData({ ...formData, [e.target.name]: e.target.value });
