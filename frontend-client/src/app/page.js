@@ -2,7 +2,7 @@
 import { useState, useEffect, Suspense } from "react";
 import { useSearchParams } from "next/navigation";
 import Link from "next/link";
-import { getMenus, createOrder, subscribePosEvents } from "@/lib/browserDb";
+import { api } from "@/lib/api";
 
 function MenuContent() {
   const searchParams = useSearchParams();
@@ -12,31 +12,36 @@ function MenuContent() {
   const [loading, setLoading] = useState(true);
   const [cart, setCart] = useState([]);
   const [isOrdering, setIsOrdering] = useState(false);
+  const [errorMessage, setErrorMessage] = useState("");
 
   // State Simulasi Pembayaran
   const [showPaymentModal, setShowPaymentModal] = useState(false);
   const [paymentMethod, setPaymentMethod] = useState("QRIS");
   const [orderFeedback, setOrderFeedback] = useState(null);
 
-  const fetchMenu = async () => {
-    try {
-      const data = await getMenus();
-      setMenus(data);
-    } catch (error) {
-      console.error("Gagal ambil menu:", error);
-    } finally {
-      setLoading(false);
-    }
-  };
-
   useEffect(() => {
-    fetchMenu();
-    const unsubscribe = subscribePosEvents((event) => {
-      if (event.type === "menu_updated") {
-        fetchMenu();
-      }
-    });
-    return unsubscribe;
+    let active = true;
+    api
+      .get("/api/menu")
+      .then((response) => {
+        if (active) {
+          setMenus(response.data);
+          setErrorMessage("");
+        }
+      })
+      .catch((error) => {
+        console.error("Gagal ambil menu:", error);
+        if (active) {
+          setErrorMessage("Gagal mengambil data menu dari backend.");
+        }
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+
+    return () => {
+      active = false;
+    };
   }, []);
 
   const addToCart = (menu) => {
@@ -72,31 +77,35 @@ function MenuContent() {
 
   const handleSimulatePayment = async (paymentStatus) => {
     setIsOrdering(true);
-    try {
-      const payload = {
-        meja_id: parseInt(mejaId, 10) || 1,
-        status_pembayaran: paymentStatus,
-        metode_pembayaran: `Simulasi ${paymentMethod}`,
-        items: cart.map((item) => ({
-          menu_id: item.menu_id,
-          nama_menu: item.nama_menu,
-          jumlah: item.jumlah,
-          harga: item.harga,
-        })),
-      };
 
-      const result = await createOrder(payload);
+    const payload = {
+      meja_id: parseInt(mejaId, 10) || 1,
+      items: cart.map((item) => ({
+        menu_id: item.menu_id,
+        jumlah: item.jumlah,
+        harga: item.harga,
+      })),
+    };
+
+    try {
+      const response = await api.post("/api/pesanan", payload);
+      const { order_id, total } = response.data;
+
       setCart([]);
       setShowPaymentModal(false);
       setOrderFeedback({
         type: paymentStatus === "success" ? "success" : "pending",
-        orderId: result.order_id,
-        total: result.total,
+        orderId: order_id,
+        total: total ?? totalHarga,
         method: paymentMethod,
       });
     } catch (error) {
       console.error("Gagal pesan:", error);
-      alert("Gagal membuat pesanan. Cek console.");
+      alert(
+        error?.response?.data?.error ||
+          error?.response?.data?.message ||
+          "Gagal membuat pesanan ke backend. Cek console."
+      );
     } finally {
       setIsOrdering(false);
     }
@@ -109,7 +118,7 @@ function MenuContent() {
           <div>
             <h1 className="text-xl font-bold text-gray-800">Restoran Enak 🍝</h1>
             <p className="text-xs text-gray-500">
-              Mode Demo Browser DB •{" "}
+              Silakan pilih menu favoritmu •{" "}
               <Link href="/kasir" className="text-blue-600 hover:underline font-medium">
                 Buka Kasir →
               </Link>
@@ -138,10 +147,7 @@ function MenuContent() {
                 </p>
                 <p className="text-xs mt-1">
                   Metode: Simulasi {orderFeedback.method} • Total Rp{" "}
-                  {orderFeedback.total.toLocaleString("id-ID")}
-                </p>
-                <p className="text-xs mt-1 opacity-80">
-                  Pesanan otomatis terkirim ke tab Kasir!
+                  {Number(orderFeedback.total).toLocaleString("id-ID")}
                 </p>
               </div>
               <button
@@ -154,13 +160,19 @@ function MenuContent() {
           </div>
         )}
 
+        {errorMessage && (
+          <div className="m-4 p-3 rounded-lg bg-red-50 border border-red-200 text-red-700 text-xs">
+            {errorMessage}
+          </div>
+        )}
+
         <div className="p-4">
           {loading ? (
-            <p className="text-center p-4 text-gray-500">Memuat menu...</p>
+            <p className="text-center p-4 text-gray-500">Loading...</p>
           ) : menus.length === 0 ? (
-            <div className="text-center py-12 text-gray-400 text-sm">
-              Belum ada menu tersedia. Tambahkan lewat halaman Admin Menu.
-            </div>
+            <p className="text-center p-8 text-gray-400 text-sm">
+              Belum ada menu tersedia.
+            </p>
           ) : (
             <div className="space-y-4">
               {menus.map((item) => {
@@ -249,7 +261,7 @@ function MenuContent() {
               <div className="bg-orange-600 text-white p-4 flex justify-between items-center">
                 <div>
                   <h2 className="font-bold text-lg">💳 Simulasi Pembayaran</h2>
-                  <p className="text-xs opacity-90">Meja {mejaId} • Mode Demo Lokal</p>
+                  <p className="text-xs opacity-90">Meja {mejaId}</p>
                 </div>
                 <button
                   onClick={() => setShowPaymentModal(false)}
@@ -305,14 +317,14 @@ function MenuContent() {
                   <button
                     onClick={() => handleSimulatePayment("success")}
                     disabled={isOrdering}
-                    className="w-full py-2.5 bg-green-600 hover:bg-green-700 text-white rounded-xl font-bold text-sm shadow transition"
+                    className="w-full py-2.5 bg-green-600 hover:bg-green-700 text-white rounded-xl font-bold text-sm shadow transition disabled:bg-gray-400"
                   >
-                    ✅ Simulasi Bayar Sukses
+                    {isOrdering ? "Mengirim..." : "✅ Simulasi Bayar Sukses"}
                   </button>
                   <button
                     onClick={() => handleSimulatePayment("pending")}
                     disabled={isOrdering}
-                    className="w-full py-2.5 bg-yellow-100 hover:bg-yellow-200 text-yellow-800 rounded-xl font-bold text-sm transition"
+                    className="w-full py-2.5 bg-yellow-100 hover:bg-yellow-200 text-yellow-800 rounded-xl font-bold text-sm transition disabled:opacity-50"
                   >
                     ⏳ Simulasi Pending (Bayar Nanti)
                   </button>

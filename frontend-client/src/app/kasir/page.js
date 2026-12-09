@@ -1,18 +1,13 @@
 "use client";
-import { useState, useEffect } from "react";
+import { useState, useEffect, useCallback } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
-import {
-    getOrders,
-    updateOrderStatus,
-    subscribePosEvents,
-} from "@/lib/browserDb";
+import { api } from "@/lib/api";
 
 export default function KasirDashboard() {
     const router = useRouter();
     const [orders, setOrders] = useState([]);
     const [isConnected, setIsConnected] = useState(true);
-    const [newOrderToast, setNewOrderToast] = useState(null);
 
     useEffect(() => {
         const token = localStorage.getItem("pos_token");
@@ -21,47 +16,47 @@ export default function KasirDashboard() {
         }
     }, [router]);
 
-    const fetchOrders = async () => {
+    const fetchOrders = useCallback(async () => {
         try {
-            const data = await getOrders();
-            setOrders(data);
+            const response = await api.get("/api/pesanan");
+            setOrders(response.data);
+            setIsConnected(true);
         } catch (error) {
             console.error("Gagal ambil order:", error);
+            setIsConnected(false);
         }
-    };
+    }, []);
 
     useEffect(() => {
         let active = true;
-        getOrders()
-            .then((data) => {
-                if (active) setOrders(data);
+        api
+            .get("/api/pesanan")
+            .then((response) => {
+                if (active) {
+                    setOrders(response.data);
+                    setIsConnected(true);
+                }
             })
-            .catch((error) => console.error("Gagal ambil order:", error));
+            .catch((error) => {
+                console.error("Gagal ambil order:", error);
+                if (active) setIsConnected(false);
+            });
 
-        const unsubscribe = subscribePosEvents((event) => {
-            if (event.type === "new_order") {
-                const audio = new Audio("https://www.soundjay.com/buttons/sounds/button-3.mp3");
-                audio.play().catch(() => {});
-
-                setNewOrderToast(
-                    `🔔 PESANAN BARU! Meja ${event.payload?.meja_id || "-"} (Order #${event.payload?.order_id || "-"})`
-                );
-                fetchOrders();
-            } else if (event.type === "order_updated") {
-                fetchOrders();
-            }
-        });
+        const intervalId = setInterval(() => {
+            if (active) fetchOrders();
+        }, 5000);
 
         return () => {
             active = false;
-            setIsConnected(false);
-            unsubscribe();
+            clearInterval(intervalId);
         };
-    }, []);
+    }, [fetchOrders]);
 
-    const handleUpdateStatus = async (orderId, newStatus) => {
+    const updateStatus = async (orderId, newStatus) => {
         try {
-            await updateOrderStatus(orderId, newStatus);
+            await api.put(`/api/pesanan/${orderId}/status`, {
+                status: newStatus,
+            });
             fetchOrders();
         } catch (error) {
             alert("Gagal update status");
@@ -88,17 +83,21 @@ export default function KasirDashboard() {
     return (
         <div className="min-h-screen bg-gray-100 p-4 md:p-8">
             <div className="max-w-6xl mx-auto">
-                <div className="flex flex-wrap justify-between items-center gap-3 mb-6">
+                <div className="flex flex-wrap justify-between items-center gap-3 mb-8">
                     <div>
                         <h1 className="text-2xl md:text-3xl font-bold text-gray-800">👨‍🍳 Dashboard Dapur & Kasir</h1>
-                        <p className="text-xs text-gray-500 mt-1">
-                            Sinkronisasi antar tab aktif (Browser IndexedDB + BroadcastChannel)
-                        </p>
+                        <p className="text-xs text-gray-500 mt-1">Auto-refresh setiap 5 detik</p>
                     </div>
                     <div className="flex flex-wrap items-center gap-3">
                         <div className={`px-4 py-2 rounded-full text-xs font-bold ${isConnected ? "bg-green-500 text-white" : "bg-red-500 text-white"}`}>
-                            {isConnected ? "● LIVE BROWSER SYNC" : "○ DISCONNECTED"}
+                            {isConnected ? "● TERHUBUNG" : "○ OFFLINE"}
                         </div>
+                        <button
+                            onClick={fetchOrders}
+                            className="bg-white border border-gray-300 hover:bg-gray-50 text-gray-700 px-3 py-2 rounded font-bold text-sm transition"
+                        >
+                            🔄 Refresh
+                        </button>
                         <Link
                             href="/admin/menu"
                             className="bg-blue-600 hover:bg-blue-700 text-white px-4 py-2 rounded font-bold text-sm transition"
@@ -120,22 +119,10 @@ export default function KasirDashboard() {
                     </div>
                 </div>
 
-                {newOrderToast && (
-                    <div className="mb-6 bg-orange-600 text-white px-4 py-3 rounded-xl shadow-md flex justify-between items-center">
-                        <span className="font-bold text-sm">{newOrderToast}</span>
-                        <button
-                            onClick={() => setNewOrderToast(null)}
-                            className="text-xs font-bold bg-white/20 hover:bg-white/30 px-2 py-1 rounded"
-                        >
-                            Tutup
-                        </button>
-                    </div>
-                )}
-
                 <div className="grid gap-6">
                     {orders.map((order) => (
                         <div key={order.pesanan_id} className="bg-white rounded-xl shadow-sm border border-gray-200 overflow-hidden">
-                            <div className="bg-gray-50 p-4 border-b flex flex-wrap justify-between items-center gap-2">
+                            <div className="bg-gray-50 p-4 border-b flex justify-between items-center">
                                 <div>
                                     <span className="font-bold text-lg text-gray-800">
                                         Meja {order.nomor_meja?.nomor_meja || order.meja_id}
@@ -143,25 +130,11 @@ export default function KasirDashboard() {
                                     <span className="text-gray-500 text-sm ml-3">ID: #{order.pesanan_id}</span>
                                     <p className="text-xs text-gray-400">
                                         {new Date(order.waktu_pesanan).toLocaleString("id-ID")}
-                                        {order.metode_pembayaran ? ` • ${order.metode_pembayaran}` : ""}
                                     </p>
                                 </div>
-                                <div className="flex items-center gap-2">
-                                    {order.status_pembayaran && (
-                                        <span
-                                            className={`px-3 py-1 rounded-full text-xs font-bold uppercase ${
-                                                order.status_pembayaran === "success"
-                                                    ? "bg-emerald-100 text-emerald-700"
-                                                    : "bg-amber-100 text-amber-700"
-                                            }`}
-                                        >
-                                            {order.status_pembayaran === "success" ? "LUNAS" : "BELUM BAYAR"}
-                                        </span>
-                                    )}
-                                    <span className={`px-3 py-1 rounded-full text-xs font-bold uppercase ${getStatusColor(order.status_pesanan)}`}>
-                                        {order.status_pesanan}
-                                    </span>
-                                </div>
+                                <span className={`px-3 py-1 rounded-full text-xs font-bold uppercase ${getStatusColor(order.status_pesanan)}`}>
+                                    {order.status_pesanan}
+                                </span>
                             </div>
 
                             <div className="p-4">
@@ -177,7 +150,7 @@ export default function KasirDashboard() {
                                     ))}
                                 </ul>
 
-                                <div className="flex flex-wrap justify-between items-center gap-3 border-t pt-4">
+                                <div className="flex justify-between items-center border-t pt-4">
                                     <span className="font-bold text-lg text-gray-900">
                                         Total: Rp {parseInt(order.total_harga, 10).toLocaleString("id-ID")}
                                     </span>
@@ -186,13 +159,13 @@ export default function KasirDashboard() {
                                         {order.status_pesanan === "pending" && (
                                             <>
                                                 <button
-                                                    onClick={() => handleUpdateStatus(order.pesanan_id, "cancelled")}
+                                                    onClick={() => updateStatus(order.pesanan_id, "cancelled")}
                                                     className="px-4 py-2 bg-red-100 text-red-600 rounded-lg hover:bg-red-200 font-medium text-sm"
                                                 >
                                                     Tolak
                                                 </button>
                                                 <button
-                                                    onClick={() => handleUpdateStatus(order.pesanan_id, "confirmed")}
+                                                    onClick={() => updateStatus(order.pesanan_id, "confirmed")}
                                                     className="px-4 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 font-bold text-sm"
                                                 >
                                                     Terima Pesanan (Masak)
@@ -202,7 +175,7 @@ export default function KasirDashboard() {
 
                                         {order.status_pesanan === "confirmed" && (
                                             <button
-                                                onClick={() => handleUpdateStatus(order.pesanan_id, "serving")}
+                                                onClick={() => updateStatus(order.pesanan_id, "serving")}
                                                 className="px-4 py-2 bg-purple-600 text-white rounded-lg hover:bg-purple-700 font-bold text-sm"
                                             >
                                                 Sajikan ke Meja
@@ -211,7 +184,7 @@ export default function KasirDashboard() {
 
                                         {order.status_pesanan === "serving" && (
                                             <button
-                                                onClick={() => handleUpdateStatus(order.pesanan_id, "completed")}
+                                                onClick={() => updateStatus(order.pesanan_id, "completed")}
                                                 className="px-4 py-2 bg-green-600 text-white rounded-lg hover:bg-green-700 font-bold text-sm"
                                             >
                                                 Selesai & Bayar
@@ -224,13 +197,7 @@ export default function KasirDashboard() {
                     ))}
 
                     {orders.length === 0 && (
-                        <div className="text-center py-20 text-gray-400">
-                            Belum ada pesanan masuk hari ini. Coba buat pesanan dari halaman{" "}
-                            <Link href="/" className="text-blue-600 hover:underline">
-                                Menu Pelanggan
-                            </Link>
-                            .
-                        </div>
+                        <div className="text-center py-20 text-gray-400">Belum ada pesanan masuk hari ini.</div>
                     )}
                 </div>
             </div>

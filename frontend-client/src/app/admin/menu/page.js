@@ -1,14 +1,7 @@
 "use client";
-import { useState, useEffect } from "react";
+import { useState, useEffect, useCallback } from "react";
 import { useRouter } from "next/navigation";
-import {
-    getMenus,
-    createMenu,
-    updateMenu,
-    deleteMenu,
-    fileToDataUrl,
-    resetDemoData,
-} from "@/lib/browserDb";
+import { api } from "@/lib/api";
 
 export default function AdminMenuPage() {
     const router = useRouter();
@@ -27,6 +20,17 @@ export default function AdminMenuPage() {
 
     const [uploading, setUploading] = useState(false);
 
+    const fetchMenus = useCallback(async () => {
+        try {
+            const res = await api.get("/api/menu");
+            setMenus(res.data);
+        } catch (err) {
+            console.error(err);
+        } finally {
+            setLoading(false);
+        }
+    }, []);
+
     useEffect(() => {
         const token = localStorage.getItem("pos_token");
         if (!token) {
@@ -34,18 +38,7 @@ export default function AdminMenuPage() {
             return;
         }
         fetchMenus();
-    }, [router]);
-
-    const fetchMenus = async () => {
-        try {
-            const data = await getMenus();
-            setMenus(data);
-        } catch (err) {
-            console.error(err);
-        } finally {
-            setLoading(false);
-        }
-    };
+    }, [router, fetchMenus]);
 
     const handleChange = (e) => {
         setFormData({ ...formData, [e.target.name]: e.target.value });
@@ -56,12 +49,20 @@ export default function AdminMenuPage() {
         if (!file) return;
 
         setUploading(true);
+
+        const formPayload = new FormData();
+        formPayload.append("image", file);
+
         try {
-            const dataUrl = await fileToDataUrl(file);
-            setFormData((prev) => ({ ...prev, gambar_url: dataUrl }));
+            const res = await api.post("/api/upload", formPayload, {
+                headers: { "Content-Type": "multipart/form-data" }
+            });
+
+            setFormData((prev) => ({ ...prev, gambar_url: res.data.url }));
+            alert("Upload gambar berhasil!");
         } catch (error) {
-            console.error("Gagal proses gambar:", error);
-            alert("Gagal memproses gambar.");
+            console.error("Gagal upload:", error);
+            alert("Gagal upload gambar. Cek backend/internet.");
         } finally {
             setUploading(false);
         }
@@ -71,10 +72,10 @@ export default function AdminMenuPage() {
         e.preventDefault();
         try {
             if (isEditing) {
-                await updateMenu(editId, formData);
+                await api.put(`/api/menu/${editId}`, formData);
                 alert("Menu berhasil diupdate!");
             } else {
-                await createMenu(formData);
+                await api.post("/api/menu", formData);
                 alert("Menu baru berhasil ditambahkan!");
             }
             resetForm();
@@ -88,20 +89,12 @@ export default function AdminMenuPage() {
     const handleDelete = async (id) => {
         if (confirm("Yakin mau hapus menu ini?")) {
             try {
-                await deleteMenu(id);
+                await api.delete(`/api/menu/${id}`);
                 fetchMenus();
             } catch (error) {
                 console.error(error);
                 alert("Gagal menghapus menu.");
             }
-        }
-    };
-
-    const handleResetDemo = async () => {
-        if (confirm("Reset semua menu & pesanan ke data demo awal?")) {
-            await resetDemoData();
-            fetchMenus();
-            alert("Data demo berhasil direset!");
         }
     };
 
@@ -112,7 +105,7 @@ export default function AdminMenuPage() {
             nama_menu: menu.nama_menu,
             harga: menu.harga,
             deskripsi: menu.deskripsi || "",
-            kategori_id: menu.kategori_id || 1,
+            kategori_id: 1,
             gambar_url: menu.gambar_url || ""
         });
         window.scrollTo({ top: 0, behavior: "smooth" });
@@ -129,19 +122,11 @@ export default function AdminMenuPage() {
     return (
         <div className="min-h-screen bg-gray-100 p-4 md:p-8">
             <div className="max-w-6xl mx-auto">
-                <div className="flex flex-wrap justify-between items-center gap-3 mb-8">
+                <div className="flex justify-between items-center mb-8">
                     <h1 className="text-2xl md:text-3xl font-bold text-gray-800">🛠️ Admin: Kelola Menu</h1>
-                    <div className="flex items-center gap-4">
-                        <button
-                            onClick={handleResetDemo}
-                            className="text-xs bg-gray-200 hover:bg-gray-300 text-gray-700 px-3 py-2 rounded-lg font-bold transition"
-                        >
-                            🔄 Reset Data Demo
-                        </button>
-                        <button onClick={() => router.push("/kasir")} className="text-blue-600 hover:underline font-medium">
-                            ← Kembali ke Kasir
-                        </button>
-                    </div>
+                    <button onClick={() => router.push("/kasir")} className="text-blue-600 hover:underline font-medium">
+                        ← Kembali ke Kasir
+                    </button>
                 </div>
 
                 <div className="grid grid-cols-1 lg:grid-cols-3 gap-8">
@@ -190,7 +175,7 @@ export default function AdminMenuPage() {
                             </div>
 
                             <div className="bg-gray-50 p-3 rounded-lg border border-dashed border-gray-300">
-                                <label className="block text-sm font-bold text-gray-700 mb-2">Foto Makanan (Disimpan di Browser)</label>
+                                <label className="block text-sm font-bold text-gray-700 mb-2">Foto Makanan</label>
 
                                 {formData.gambar_url ? (
                                     <div className="mb-3 relative group">
@@ -216,7 +201,7 @@ export default function AdminMenuPage() {
                                 {uploading && (
                                     <div className="flex items-center gap-2 mt-2 text-orange-500 text-xs font-bold animate-pulse">
                                         <span className="w-2 h-2 bg-orange-500 rounded-full"></span>
-                                        Memproses gambar...
+                                        Sedang mengupload ke backend...
                                     </div>
                                 )}
 
