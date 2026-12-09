@@ -1,14 +1,20 @@
 "use client";
 import { useState, useEffect } from "react";
-import axios from "axios";
 import { useRouter } from "next/navigation";
+import {
+    getMenus,
+    createMenu,
+    updateMenu,
+    deleteMenu,
+    fileToDataUrl,
+    resetDemoData,
+} from "@/lib/browserDb";
 
 export default function AdminMenuPage() {
     const router = useRouter();
     const [menus, setMenus] = useState([]);
     const [loading, setLoading] = useState(true);
 
-    // State Form
     const [isEditing, setIsEditing] = useState(false);
     const [editId, setEditId] = useState(null);
     const [formData, setFormData] = useState({
@@ -16,26 +22,27 @@ export default function AdminMenuPage() {
         harga: "",
         deskripsi: "",
         kategori_id: 1,
-        gambar_url: "" // Nanti diisi otomatis oleh hasil upload
+        gambar_url: ""
     });
 
-    // State khusus untuk proses upload
     const [uploading, setUploading] = useState(false);
 
-    // 1. Cek Login & Ambil Data
     useEffect(() => {
         const token = localStorage.getItem("pos_token");
-        if (!token) router.push("/login");
+        if (!token) {
+            router.push("/login");
+            return;
+        }
         fetchMenus();
-    }, []);
+    }, [router]);
 
     const fetchMenus = async () => {
         try {
-            const res = await axios.get("http://localhost:5000/api/menu");
-            setMenus(res.data);
-            setLoading(false);
+            const data = await getMenus();
+            setMenus(data);
         } catch (err) {
             console.error(err);
+        } finally {
             setLoading(false);
         }
     };
@@ -44,47 +51,36 @@ export default function AdminMenuPage() {
         setFormData({ ...formData, [e.target.name]: e.target.value });
     };
 
-    // --- FUNGSI BARU: HANDLE UPLOAD FILE ---
     const handleFileChange = async (e) => {
         const file = e.target.files[0];
         if (!file) return;
 
-        setUploading(true); // Nyalakan loading indicator
-
-        const formPayload = new FormData();
-        formPayload.append('image', file); // 'image' harus sama dengan di uploadRoutes.js backend
-
+        setUploading(true);
         try {
-            // Kirim ke Backend kita
-            const res = await axios.post("http://localhost:5000/api/upload", formPayload, {
-                headers: { 'Content-Type': 'multipart/form-data' }
-            });
-
-            // Sukses! Masukkan URL dari backend ke state form
-            setFormData(prev => ({ ...prev, gambar_url: res.data.url }));
-            alert("Upload gambar berhasil!");
+            const dataUrl = await fileToDataUrl(file);
+            setFormData((prev) => ({ ...prev, gambar_url: dataUrl }));
         } catch (error) {
-            console.error("Gagal upload:", error);
-            alert("Gagal upload gambar. Cek backend/internet.");
+            console.error("Gagal proses gambar:", error);
+            alert("Gagal memproses gambar.");
         } finally {
-            setUploading(false); // Matikan loading
+            setUploading(false);
         }
     };
-    // ---------------------------------------
 
     const handleSubmit = async (e) => {
         e.preventDefault();
         try {
             if (isEditing) {
-                await axios.put(`http://localhost:5000/api/menu/${editId}`, formData);
+                await updateMenu(editId, formData);
                 alert("Menu berhasil diupdate!");
             } else {
-                await axios.post("http://localhost:5000/api/menu", formData);
+                await createMenu(formData);
                 alert("Menu baru berhasil ditambahkan!");
             }
             resetForm();
             fetchMenus();
         } catch (error) {
+            console.error(error);
             alert("Gagal menyimpan menu.");
         }
     };
@@ -92,11 +88,20 @@ export default function AdminMenuPage() {
     const handleDelete = async (id) => {
         if (confirm("Yakin mau hapus menu ini?")) {
             try {
-                await axios.delete(`http://localhost:5000/api/menu/${id}`);
+                await deleteMenu(id);
                 fetchMenus();
             } catch (error) {
+                console.error(error);
                 alert("Gagal menghapus menu.");
             }
+        }
+    };
+
+    const handleResetDemo = async () => {
+        if (confirm("Reset semua menu & pesanan ke data demo awal?")) {
+            await resetDemoData();
+            fetchMenus();
+            alert("Data demo berhasil direset!");
         }
     };
 
@@ -106,35 +111,40 @@ export default function AdminMenuPage() {
         setFormData({
             nama_menu: menu.nama_menu,
             harga: menu.harga,
-            deskripsi: menu.deskripsi,
-            kategori_id: 1,
+            deskripsi: menu.deskripsi || "",
+            kategori_id: menu.kategori_id || 1,
             gambar_url: menu.gambar_url || ""
         });
-        window.scrollTo({ top: 0, behavior: 'smooth' });
+        window.scrollTo({ top: 0, behavior: "smooth" });
     };
 
     const resetForm = () => {
         setIsEditing(false);
         setEditId(null);
         setFormData({ nama_menu: "", harga: "", deskripsi: "", kategori_id: 1, gambar_url: "" });
-        // Reset input file manual
         const fileInput = document.getElementById("fileInput");
         if (fileInput) fileInput.value = "";
     };
 
     return (
-        <div className="min-h-screen bg-gray-100 p-8">
+        <div className="min-h-screen bg-gray-100 p-4 md:p-8">
             <div className="max-w-6xl mx-auto">
-                <div className="flex justify-between items-center mb-8">
-                    <h1 className="text-3xl font-bold text-gray-800">🛠️ Admin: Kelola Menu</h1>
-                    <button onClick={() => router.push('/kasir')} className="text-blue-600 hover:underline font-medium">
-                        ← Kembali ke Kasir
-                    </button>
+                <div className="flex flex-wrap justify-between items-center gap-3 mb-8">
+                    <h1 className="text-2xl md:text-3xl font-bold text-gray-800">🛠️ Admin: Kelola Menu</h1>
+                    <div className="flex items-center gap-4">
+                        <button
+                            onClick={handleResetDemo}
+                            className="text-xs bg-gray-200 hover:bg-gray-300 text-gray-700 px-3 py-2 rounded-lg font-bold transition"
+                        >
+                            🔄 Reset Data Demo
+                        </button>
+                        <button onClick={() => router.push("/kasir")} className="text-blue-600 hover:underline font-medium">
+                            ← Kembali ke Kasir
+                        </button>
+                    </div>
                 </div>
 
                 <div className="grid grid-cols-1 lg:grid-cols-3 gap-8">
-
-                    {/* --- KOLOM KIRI: FORM INPUT --- */}
                     <div className="bg-white p-6 rounded-xl shadow-md h-fit sticky top-8">
                         <h2 className="text-xl font-bold mb-4 text-gray-700 border-b pb-2">
                             {isEditing ? "✏️ Edit Menu" : "➕ Tambah Menu Baru"}
@@ -148,7 +158,7 @@ export default function AdminMenuPage() {
                                     name="nama_menu"
                                     value={formData.nama_menu}
                                     onChange={handleChange}
-                                    className="w-full border border-gray-300 p-2 rounded mt-1 focus:ring-2 focus:ring-blue-500 outline-none transition"
+                                    className="w-full border border-gray-300 p-2 rounded mt-1 focus:ring-2 focus:ring-blue-500 outline-none transition text-gray-900"
                                     placeholder="Contoh: Nasi Goreng"
                                     required
                                 />
@@ -161,7 +171,7 @@ export default function AdminMenuPage() {
                                     name="harga"
                                     value={formData.harga}
                                     onChange={handleChange}
-                                    className="w-full border border-gray-300 p-2 rounded mt-1 focus:ring-2 focus:ring-blue-500 outline-none transition"
+                                    className="w-full border border-gray-300 p-2 rounded mt-1 focus:ring-2 focus:ring-blue-500 outline-none transition text-gray-900"
                                     placeholder="Contoh: 15000"
                                     required
                                 />
@@ -173,17 +183,15 @@ export default function AdminMenuPage() {
                                     name="deskripsi"
                                     value={formData.deskripsi}
                                     onChange={handleChange}
-                                    className="w-full border border-gray-300 p-2 rounded mt-1 focus:ring-2 focus:ring-blue-500 outline-none transition"
+                                    className="w-full border border-gray-300 p-2 rounded mt-1 focus:ring-2 focus:ring-blue-500 outline-none transition text-gray-900"
                                     rows="3"
                                     placeholder="Deskripsi singkat menu..."
                                 ></textarea>
                             </div>
 
-                            {/* INPUT GAMBAR (FILE UPLOAD) */}
                             <div className="bg-gray-50 p-3 rounded-lg border border-dashed border-gray-300">
-                                <label className="block text-sm font-bold text-gray-700 mb-2">Foto Makanan</label>
+                                <label className="block text-sm font-bold text-gray-700 mb-2">Foto Makanan (Disimpan di Browser)</label>
 
-                                {/* Preview Gambar */}
                                 {formData.gambar_url ? (
                                     <div className="mb-3 relative group">
                                         <img
@@ -191,7 +199,6 @@ export default function AdminMenuPage() {
                                             alt="Preview"
                                             className="w-full h-40 object-cover rounded-md border"
                                         />
-                                        <div className="absolute inset-0 bg-black bg-opacity-0 group-hover:bg-opacity-10 transition-all"></div>
                                         <p className="text-xs text-green-600 mt-1 font-bold">✓ Gambar siap digunakan</p>
                                     </div>
                                 ) : (
@@ -209,11 +216,10 @@ export default function AdminMenuPage() {
                                 {uploading && (
                                     <div className="flex items-center gap-2 mt-2 text-orange-500 text-xs font-bold animate-pulse">
                                         <span className="w-2 h-2 bg-orange-500 rounded-full"></span>
-                                        Sedang mengupload ke Supabase...
+                                        Memproses gambar...
                                     </div>
                                 )}
 
-                                {/* Input Hidden untuk menyimpan URL hasil upload */}
                                 <input type="hidden" name="gambar_url" value={formData.gambar_url} />
                             </div>
 
@@ -221,7 +227,7 @@ export default function AdminMenuPage() {
                                 <button
                                     type="submit"
                                     disabled={uploading}
-                                    className={`flex-1 py-3 rounded-lg font-bold text-white shadow-md transition-all active:scale-95 ${isEditing ? 'bg-orange-500 hover:bg-orange-600' : 'bg-blue-600 hover:bg-blue-700'} disabled:bg-gray-400 disabled:cursor-not-allowed`}
+                                    className={`flex-1 py-3 rounded-lg font-bold text-white shadow-md transition-all active:scale-95 ${isEditing ? "bg-orange-500 hover:bg-orange-600" : "bg-blue-600 hover:bg-blue-700"} disabled:bg-gray-400 disabled:cursor-not-allowed`}
                                 >
                                     {isEditing ? "Simpan Perubahan" : "Tambah Menu"}
                                 </button>
@@ -238,7 +244,6 @@ export default function AdminMenuPage() {
                         </form>
                     </div>
 
-                    {/* --- KOLOM KANAN: TABEL DAFTAR MENU --- */}
                     <div className="lg:col-span-2 bg-white p-6 rounded-xl shadow-md">
                         <h2 className="text-xl font-bold mb-4 text-gray-700 border-b pb-2">📋 Daftar Menu Saat Ini</h2>
 
@@ -270,7 +275,7 @@ export default function AdminMenuPage() {
                                                     <p className="text-sm text-gray-500 line-clamp-2 max-w-xs">{menu.deskripsi}</p>
                                                 </td>
                                                 <td className="p-4 font-semibold text-orange-600">
-                                                    Rp {parseInt(menu.harga).toLocaleString("id-ID")}
+                                                    Rp {parseInt(menu.harga, 10).toLocaleString("id-ID")}
                                                 </td>
                                                 <td className="p-4">
                                                     <div className="flex justify-center items-center gap-2">
@@ -303,7 +308,6 @@ export default function AdminMenuPage() {
                             </div>
                         )}
                     </div>
-
                 </div>
             </div>
         </div>

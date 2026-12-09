@@ -1,212 +1,341 @@
 "use client";
 import { useState, useEffect, Suspense } from "react";
-import axios from "axios";
 import { useSearchParams } from "next/navigation";
+import Link from "next/link";
+import { getMenus, createOrder, subscribePosEvents } from "@/lib/browserDb";
 
-// 1. Komponen Utama (Logic Menu & Cart)
 function MenuContent() {
   const searchParams = useSearchParams();
-  // Ambil nomor meja dari URL (contoh: /?meja=5), kalau tidak ada default ke 1
-  const mejaId = searchParams.get("meja") || 1;
+  const mejaId = searchParams.get("meja") || "1";
 
   const [menus, setMenus] = useState([]);
   const [loading, setLoading] = useState(true);
-  const [cart, setCart] = useState([]); // State untuk keranjang
-  const [isOrdering, setIsOrdering] = useState(false); // State loading saat checkout
+  const [cart, setCart] = useState([]);
+  const [isOrdering, setIsOrdering] = useState(false);
 
-  // Ambil Menu dari Backend saat halaman dibuka
+  // State Simulasi Pembayaran
+  const [showPaymentModal, setShowPaymentModal] = useState(false);
+  const [paymentMethod, setPaymentMethod] = useState("QRIS");
+  const [orderFeedback, setOrderFeedback] = useState(null);
+
+  const fetchMenu = async () => {
+    try {
+      const data = await getMenus();
+      setMenus(data);
+    } catch (error) {
+      console.error("Gagal ambil menu:", error);
+    } finally {
+      setLoading(false);
+    }
+  };
+
   useEffect(() => {
-    const fetchMenu = async () => {
-      try {
-        const response = await axios.get("http://localhost:5000/api/menu");
-        setMenus(response.data);
-        setLoading(false);
-      } catch (error) {
-        console.error("Gagal ambil menu:", error);
-        setLoading(false);
-      }
-    };
     fetchMenu();
+    const unsubscribe = subscribePosEvents((event) => {
+      if (event.type === "menu_updated") {
+        fetchMenu();
+      }
+    });
+    return unsubscribe;
   }, []);
 
-  // Fungsi Tambah ke Keranjang
   const addToCart = (menu) => {
     setCart((prevCart) => {
-      // Cek apakah item sudah ada di keranjang
       const existingItem = prevCart.find((item) => item.menu_id === menu.menu_id);
-
       if (existingItem) {
-        // Jika ada, tambahkan jumlahnya
         return prevCart.map((item) =>
-          item.menu_id === menu.menu_id
-            ? { ...item, jumlah: item.jumlah + 1 }
-            : item
+          item.menu_id === menu.menu_id ? { ...item, jumlah: item.jumlah + 1 } : item
         );
-      } else {
-        // Jika belum, masukkan item baru
-        return [...prevCart, { ...menu, jumlah: 1 }];
       }
+      return [...prevCart, { ...menu, jumlah: 1 }];
     });
   };
 
-  // Hitung Total Harga & Item
-  const totalHarga = cart.reduce((total, item) => total + (item.harga * item.jumlah), 0);
+  const decreaseFromCart = (menuId) => {
+    setCart((prevCart) =>
+      prevCart
+        .map((item) =>
+          item.menu_id === menuId ? { ...item, jumlah: item.jumlah - 1 } : item
+        )
+        .filter((item) => item.jumlah > 0)
+    );
+  };
+
+  const totalHarga = cart.reduce((total, item) => total + item.harga * item.jumlah, 0);
   const totalItem = cart.reduce((total, item) => total + item.jumlah, 0);
 
-  // Fungsi Checkout (Kirim ke Backend)
-  const handleCheckout = async () => {
+  const handleOpenPayment = () => {
     if (cart.length === 0) return;
+    setOrderFeedback(null);
+    setShowPaymentModal(true);
+  };
+
+  const handleSimulatePayment = async (paymentStatus) => {
     setIsOrdering(true);
-
-    // Format data sesuai permintaan Backend API
-    const payload = {
-      meja_id: parseInt(mejaId), // Gunakan ID Meja dari URL
-      items: cart.map((item) => ({
-        menu_id: item.menu_id,
-        jumlah: item.jumlah,
-        harga: item.harga // Sertakan harga saat ini
-      })),
-    };
-
     try {
-      // Kirim POST request
-      const response = await axios.post("http://localhost:5000/api/pesanan", payload);
+      const payload = {
+        meja_id: parseInt(mejaId, 10) || 1,
+        status_pembayaran: paymentStatus,
+        metode_pembayaran: `Simulasi ${paymentMethod}`,
+        items: cart.map((item) => ({
+          menu_id: item.menu_id,
+          nama_menu: item.nama_menu,
+          jumlah: item.jumlah,
+          harga: item.harga,
+        })),
+      };
 
-      alert(`✅ Pesanan Berhasil untuk Meja ${mejaId}!\nID Order: ${response.data.order_id}`);
-      setCart([]); // Kosongkan keranjang setelah sukses
+      const result = await createOrder(payload);
+      setCart([]);
+      setShowPaymentModal(false);
+      setOrderFeedback({
+        type: paymentStatus === "success" ? "success" : "pending",
+        orderId: result.order_id,
+        total: result.total,
+        method: paymentMethod,
+      });
     } catch (error) {
       console.error("Gagal pesan:", error);
-      alert("❌ Gagal membuat pesanan. Pastikan Backend menyala.");
+      alert("Gagal membuat pesanan. Cek console.");
     } finally {
       setIsOrdering(false);
     }
   };
 
   return (
-    <div className="min-h-screen bg-gray-50 pb-32"> {/* Padding bawah besar agar tidak tertutup cart */}
+    <div className="min-h-screen bg-gray-50 pb-32">
       <div className="max-w-md mx-auto bg-white min-h-screen shadow-xl relative">
-
-        {/* --- Header --- */}
         <div className="bg-white p-4 sticky top-0 z-10 shadow-sm border-b flex justify-between items-center">
           <div>
             <h1 className="text-xl font-bold text-gray-800">Restoran Enak 🍝</h1>
-            <p className="text-xs text-gray-500">Silakan pilih menu favoritmu</p>
+            <p className="text-xs text-gray-500">
+              Mode Demo Browser DB •{" "}
+              <Link href="/kasir" className="text-blue-600 hover:underline font-medium">
+                Buka Kasir →
+              </Link>
+            </p>
           </div>
-          {/* Penanda Nomor Meja */}
           <div className="bg-orange-100 border border-orange-200 px-3 py-1 rounded-lg text-center">
             <p className="text-[10px] text-orange-600 font-bold uppercase">Meja Anda</p>
             <p className="text-xl font-extrabold text-orange-700 leading-none">{mejaId}</p>
           </div>
         </div>
 
-        {/* --- Konten Menu --- */}
+        {orderFeedback && (
+          <div
+            className={`m-4 p-4 rounded-xl border ${
+              orderFeedback.type === "success"
+                ? "bg-green-50 border-green-200 text-green-800"
+                : "bg-yellow-50 border-yellow-200 text-yellow-800"
+            }`}
+          >
+            <div className="flex justify-between items-start gap-2">
+              <div>
+                <p className="font-bold text-sm">
+                  {orderFeedback.type === "success"
+                    ? `✅ Pembayaran Berhasil! (Order #${orderFeedback.orderId})`
+                    : `⏳ Pesanan Masuk - Menunggu Bayar (Order #${orderFeedback.orderId})`}
+                </p>
+                <p className="text-xs mt-1">
+                  Metode: Simulasi {orderFeedback.method} • Total Rp{" "}
+                  {orderFeedback.total.toLocaleString("id-ID")}
+                </p>
+                <p className="text-xs mt-1 opacity-80">
+                  Pesanan otomatis terkirim ke tab Kasir!
+                </p>
+              </div>
+              <button
+                onClick={() => setOrderFeedback(null)}
+                className="text-xs font-bold opacity-60 hover:opacity-100"
+              >
+                ✕
+              </button>
+            </div>
+          </div>
+        )}
+
         <div className="p-4">
           {loading ? (
-            <div className="text-center py-10 space-y-2">
-              <div className="animate-spin w-8 h-8 border-4 border-orange-500 border-t-transparent rounded-full mx-auto"></div>
-              <p className="text-gray-500 text-sm">Sedang mengambil menu...</p>
+            <p className="text-center p-4 text-gray-500">Memuat menu...</p>
+          ) : menus.length === 0 ? (
+            <div className="text-center py-12 text-gray-400 text-sm">
+              Belum ada menu tersedia. Tambahkan lewat halaman Admin Menu.
             </div>
           ) : (
             <div className="space-y-4">
-              {menus.map((item) => (
-                <div
-                  key={item.menu_id}
-                  className="flex border rounded-xl overflow-hidden shadow-sm bg-white hover:shadow-md transition-shadow duration-200"
-                >
-                  {/* Gambar Menu */}
-                  <img
-                    src={item.gambar_url || "https://placehold.co/150x150?text=No+Image"}
-                    alt={item.nama_menu}
-                    className="w-28 h-28 object-cover bg-gray-100"
-                    onError={(e) => { e.target.src = "https://placehold.co/150x150?text=No+Image"; }}
-                  />
-
-                  {/* Detail Menu */}
-                  <div className="p-3 flex-1 flex flex-col justify-between">
-                    <div>
-                      <div className="flex justify-between items-start">
-                        <h2 className="font-bold text-gray-800 text-sm line-clamp-2 leading-snug">
-                          {item.nama_menu}
-                        </h2>
-                        {/* Badge Kategori (Opsional) */}
-                        <span className="text-[10px] bg-gray-100 text-gray-600 px-1.5 rounded ml-1 whitespace-nowrap">
-                          {item.nama_kategori}
-                        </span>
+              {menus.map((item) => {
+                const inCart = cart.find((c) => c.menu_id === item.menu_id);
+                return (
+                  <div
+                    key={item.menu_id}
+                    className="flex border rounded-xl overflow-hidden shadow-sm bg-white"
+                  >
+                    <img
+                      src={item.gambar_url || "https://placehold.co/150"}
+                      alt={item.nama_menu}
+                      className="w-28 h-28 object-cover bg-gray-100 shrink-0"
+                    />
+                    <div className="p-3 flex-1 flex flex-col justify-between">
+                      <div>
+                        <h2 className="font-bold text-gray-800 text-sm">{item.nama_menu}</h2>
+                        <p className="text-xs text-gray-500 mt-1 line-clamp-2">
+                          {item.deskripsi}
+                        </p>
                       </div>
-                      <p className="text-xs text-gray-500 mt-1 line-clamp-2">
-                        {item.deskripsi}
-                      </p>
-                    </div>
-
-                    <div className="flex justify-between items-end mt-2">
-                      <span className="text-orange-600 font-bold text-base">
-                        Rp {parseInt(item.harga).toLocaleString("id-ID")}
-                      </span>
-                      <button
-                        onClick={() => addToCart(item)}
-                        className="bg-green-600 hover:bg-green-700 text-white px-4 py-1.5 rounded-lg text-xs font-bold shadow active:scale-95 transition-transform"
-                      >
-                        TAMBAH +
-                      </button>
+                      <div className="flex justify-between items-end mt-2">
+                        <span className="text-orange-600 font-bold text-base">
+                          Rp {parseInt(item.harga, 10).toLocaleString("id-ID")}
+                        </span>
+                        {inCart ? (
+                          <div className="flex items-center gap-2">
+                            <button
+                              onClick={() => decreaseFromCart(item.menu_id)}
+                              className="bg-gray-200 hover:bg-gray-300 text-gray-800 w-7 h-7 rounded-lg font-bold text-sm"
+                            >
+                              -
+                            </button>
+                            <span className="text-sm font-bold text-gray-800 w-4 text-center">
+                              {inCart.jumlah}
+                            </span>
+                            <button
+                              onClick={() => addToCart(item)}
+                              className="bg-green-600 hover:bg-green-700 text-white w-7 h-7 rounded-lg font-bold text-sm"
+                            >
+                              +
+                            </button>
+                          </div>
+                        ) : (
+                          <button
+                            onClick={() => addToCart(item)}
+                            className="bg-green-600 hover:bg-green-700 text-white px-4 py-1.5 rounded-lg text-xs font-bold shadow"
+                          >
+                            TAMBAH +
+                          </button>
+                        )}
+                      </div>
                     </div>
                   </div>
-                </div>
-              ))}
+                );
+              })}
             </div>
           )}
         </div>
 
-        {/* --- Floating Cart (Muncul jika ada item) --- */}
         {cart.length > 0 && (
-          <div className="fixed bottom-0 left-0 right-0 z-50 p-4">
-            <div className="max-w-md mx-auto bg-white rounded-xl shadow-[0_0_15px_rgba(0,0,0,0.1)] border border-gray-100 overflow-hidden">
+          <div className="fixed bottom-0 left-0 right-0 z-40 p-4">
+            <div className="max-w-md mx-auto bg-white rounded-xl shadow-lg border border-gray-100 overflow-hidden">
               <div className="p-4 flex justify-between items-center">
                 <div>
-                  <p className="text-gray-500 text-xs font-medium mb-1">{totalItem} Item di keranjang</p>
+                  <p className="text-gray-500 text-xs font-medium mb-1">{totalItem} Item</p>
                   <p className="text-xl font-extrabold text-gray-900 leading-none">
                     Rp {totalHarga.toLocaleString("id-ID")}
                   </p>
                 </div>
                 <button
-                  onClick={handleCheckout}
+                  onClick={handleOpenPayment}
                   disabled={isOrdering}
-                  className={`px-6 py-3 rounded-lg font-bold shadow-md text-white transition-all ${isOrdering
-                      ? "bg-gray-400 cursor-not-allowed"
-                      : "bg-orange-600 hover:bg-orange-700 active:scale-95"
-                    }`}
+                  className="bg-orange-600 px-6 py-3 rounded-lg font-bold shadow-md text-white hover:bg-orange-700 disabled:bg-gray-400"
                 >
-                  {isOrdering ? (
-                    <span className="flex items-center gap-2">
-                      <span className="animate-spin w-4 h-4 border-2 border-white border-t-transparent rounded-full"></span>
-                      Proses...
-                    </span>
-                  ) : (
-                    "PESAN SEKARANG ➤"
-                  )}
+                  {isOrdering ? "Memproses..." : "BAYAR SEKARANG ➤"}
                 </button>
-              </div>
-              {/* List Item Singkat (Opsional, untuk UX lebih bagus) */}
-              <div className="bg-orange-50 px-4 py-2 text-[10px] text-orange-800 truncate border-t border-orange-100">
-                Pesanan Anda: {cart.map(c => `${c.jumlah}x ${c.nama_menu}`).join(', ')}
               </div>
             </div>
           </div>
         )}
 
+        {showPaymentModal && (
+          <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4">
+            <div className="bg-white rounded-2xl shadow-2xl w-full max-w-sm overflow-hidden">
+              <div className="bg-orange-600 text-white p-4 flex justify-between items-center">
+                <div>
+                  <h2 className="font-bold text-lg">💳 Simulasi Pembayaran</h2>
+                  <p className="text-xs opacity-90">Meja {mejaId} • Mode Demo Lokal</p>
+                </div>
+                <button
+                  onClick={() => setShowPaymentModal(false)}
+                  className="text-white/80 hover:text-white font-bold text-lg"
+                >
+                  ✕
+                </button>
+              </div>
+
+              <div className="p-4 space-y-4">
+                <div className="bg-gray-50 rounded-xl p-3 border text-sm space-y-1.5 max-h-40 overflow-y-auto">
+                  {cart.map((item) => (
+                    <div key={item.menu_id} className="flex justify-between text-gray-700">
+                      <span>
+                        {item.jumlah}x {item.nama_menu}
+                      </span>
+                      <span className="font-medium">
+                        Rp {(item.harga * item.jumlah).toLocaleString("id-ID")}
+                      </span>
+                    </div>
+                  ))}
+                  <div className="border-t pt-2 mt-2 flex justify-between font-bold text-gray-900">
+                    <span>Total Bayar</span>
+                    <span className="text-orange-600">
+                      Rp {totalHarga.toLocaleString("id-ID")}
+                    </span>
+                  </div>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-bold text-gray-600 uppercase mb-2">
+                    Pilih Metode Pembayaran
+                  </label>
+                  <div className="grid grid-cols-3 gap-2">
+                    {["QRIS", "Transfer VA", "Tunai"].map((method) => (
+                      <button
+                        key={method}
+                        type="button"
+                        onClick={() => setPaymentMethod(method)}
+                        className={`py-2 px-2 rounded-lg text-xs font-bold border transition ${
+                          paymentMethod === method
+                            ? "bg-orange-50 border-orange-500 text-orange-700"
+                            : "bg-white border-gray-200 text-gray-600 hover:bg-gray-50"
+                        }`}
+                      >
+                        {method}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="space-y-2 pt-2">
+                  <button
+                    onClick={() => handleSimulatePayment("success")}
+                    disabled={isOrdering}
+                    className="w-full py-2.5 bg-green-600 hover:bg-green-700 text-white rounded-xl font-bold text-sm shadow transition"
+                  >
+                    ✅ Simulasi Bayar Sukses
+                  </button>
+                  <button
+                    onClick={() => handleSimulatePayment("pending")}
+                    disabled={isOrdering}
+                    className="w-full py-2.5 bg-yellow-100 hover:bg-yellow-200 text-yellow-800 rounded-xl font-bold text-sm transition"
+                  >
+                    ⏳ Simulasi Pending (Bayar Nanti)
+                  </button>
+                  <button
+                    onClick={() => setShowPaymentModal(false)}
+                    disabled={isOrdering}
+                    className="w-full py-2 bg-gray-100 hover:bg-gray-200 text-gray-600 rounded-xl font-medium text-xs transition"
+                  >
+                    ❌ Batal / Simulasi Gagal
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+        )}
       </div>
     </div>
   );
 }
 
-// 2. Export Default dengan Wrapper Suspense
-// Ini WAJIB di Next.js App Router jika menggunakan useSearchParams
 export default function Home() {
   return (
-    <Suspense fallback={
-      <div className="min-h-screen flex items-center justify-center bg-gray-50">
-        <p className="text-gray-500 font-medium animate-pulse">Sedang memuat data meja...</p>
-      </div>
-    }>
+    <Suspense fallback={<div className="p-8 text-center">Loading...</div>}>
       <MenuContent />
     </Suspense>
   );

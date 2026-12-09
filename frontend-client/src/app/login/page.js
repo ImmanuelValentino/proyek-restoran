@@ -1,41 +1,33 @@
 "use client";
 import { useState } from "react";
-import axios from "axios";
 import { useRouter } from "next/navigation";
+import Link from "next/link";
+import { login } from "@/lib/browserDb";
 
 export default function LoginPage() {
     const [username, setUsername] = useState("");
     const [password, setPassword] = useState("");
     const [error, setError] = useState("");
-    const router = useRouter(); // Alat untuk pindah halaman
+    const router = useRouter();
 
     const handleLogin = async (e) => {
         e.preventDefault();
         setError("");
 
         try {
-            const response = await axios.post("http://localhost:5000/api/auth/login", {
-                username,
-                password,
-            });
-
-            // PENTING: Simpan token di LocalStorage (Memori Browser)
-            localStorage.setItem("pos_token", response.data.token);
-
-            alert("Login Sukses!");
-            // Lempar ke dashboard kasir
+            const response = await login(username, password);
+            localStorage.setItem("pos_token", response.token);
             router.push("/kasir");
-
         } catch (err) {
-            setError("Login Gagal: Cek username/password");
-            console.error(err);
+            setError(err.message || "Login Gagal: Cek username/password");
         }
     };
 
     return (
-        <div className="min-h-screen flex items-center justify-center bg-gray-100">
+        <div className="min-h-screen flex items-center justify-center bg-gray-100 p-4">
             <div className="bg-white p-8 rounded-xl shadow-lg w-full max-w-sm">
-                <h1 className="text-2xl font-bold text-center mb-6 text-gray-800">🔐 Login Kasir</h1>
+                <h1 className="text-2xl font-bold text-center mb-2 text-gray-800">🔐 Login Kasir</h1>
+                <p className="text-xs text-center text-gray-500 mb-6">Mode Browser Database (Demo Vercel)</p>
 
                 {error && <div className="bg-red-100 text-red-600 p-3 rounded mb-4 text-sm text-center">{error}</div>}
 
@@ -47,6 +39,7 @@ export default function LoginPage() {
                             className="w-full border p-2 rounded mt-1 text-gray-900"
                             value={username}
                             onChange={(e) => setUsername(e.target.value)}
+                            placeholder="admin"
                             required
                         />
                     </div>
@@ -57,6 +50,7 @@ export default function LoginPage() {
                             className="w-full border p-2 rounded mt-1 text-gray-900"
                             value={password}
                             onChange={(e) => setPassword(e.target.value)}
+                            placeholder="rahasia123"
                             required
                         />
                     </div>
@@ -67,7 +61,15 @@ export default function LoginPage() {
                         MASUK
                     </button>
                 </form>
-                <p className="text-xs text-center mt-4 text-gray-400">Gunakan: admin / rahasia123</p>
+                <p className="text-xs text-center mt-4 text-gray-500">
+                    Gunakan: <span className="font-mono font-semibold">admin / rahasia123</span> atau{" "}
+                    <span className="font-mono font-semibold">kasir / kasir123</span>
+                </p>
+                <div className="mt-4 text-center">
+                    <Link href="/" className="text-xs text-blue-600 hover:underline">
+                        ← Kembali ke Halaman Menu Pelanggan
+                    </Link>
+                </div>
             </div>
         </div>
     );

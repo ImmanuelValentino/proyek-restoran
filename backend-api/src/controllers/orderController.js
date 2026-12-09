@@ -1,27 +1,43 @@
 const orderService = require('../services/orderService');
+const paymentService = require('../services/paymentService'); // <--- INI YANG TADI KETINGGALAN/ERROR
 
 const createOrder = async (req, res) => {
     try {
-        // Data dikirim lewat 'body' (karena ini POST request)
         const orderData = req.body;
 
-        // Validasi sederhana
+        // Validasi input
         if (!orderData.meja_id || !orderData.items || orderData.items.length === 0) {
             return res.status(400).json({ message: 'Data pesanan tidak lengkap' });
         }
 
-        // Panggil service
+        // 1. Simpan ke Database (Pakai logic lama)
         const result = await orderService.createOrder(orderData);
-        req.io.emit('new_order', result);
-        console.log("📢 Notifikasi Realtime dikirim!");
 
-        // Kirim respon sukses (201 = Created)
-        res.status(201).json(result);
+        // 2. Minta Token Midtrans (Pakai logic baru)
+        // Di sinilah tadi errornya karena paymentService belum di-import
+        const midtransToken = await paymentService.createTransactionToken({
+            order_id: result.order_id,
+            total_harga: result.total
+        });
+
+        // 3. Gabungkan hasil order dengan token
+        const finalResult = {
+            ...result,
+            token: midtransToken // Token ini yang dipakai frontend buat buka popup
+        };
+
+        // 4. Notifikasi Realtime ke Kasir (Socket.io)
+        req.io.emit('new_order', result);
+
+        // 5. Kirim respon sukses ke Frontend
+        res.status(201).json(finalResult);
 
     } catch (error) {
+        console.error("Controller Error:", error); // Log error biar jelas di terminal
         res.status(500).json({ message: 'Gagal membuat pesanan', error: error.message });
     }
 };
+
 const getOrders = async (req, res) => {
     try {
         const orders = await orderService.getAllOrders();
@@ -33,8 +49,8 @@ const getOrders = async (req, res) => {
 
 const updateStatus = async (req, res) => {
     try {
-        const { id } = req.params; // Ambil ID dari URL (misal: /api/pesanan/1)
-        const { status } = req.body; // Ambil status baru dari body json
+        const { id } = req.params;
+        const { status } = req.body;
 
         if (!status) {
             return res.status(400).json({ message: 'Status harus diisi' });
@@ -49,6 +65,6 @@ const updateStatus = async (req, res) => {
 
 module.exports = {
     createOrder,
-    getOrders,    // <--- Baru
-    updateStatus  // <--- Baru
+    getOrders,
+    updateStatus
 };
